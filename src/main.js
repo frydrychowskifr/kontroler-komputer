@@ -25,7 +25,16 @@ if (!app.isDefaultProtocolClient(PROTOKOL)) app.setAsDefaultProtocolClient(PROTO
 
 let ust = ustawieniaDomyslne();
 try { ust = oczyscUstawienia(JSON.parse(fs.readFileSync(plikUstawien(), 'utf8'))); } catch { /* pierwszy start */ }
-const zapisz = () => fs.promises.writeFile(plikUstawien(), JSON.stringify(ust, null, 2)).catch(() => {});
+let kolejkaZapisu = Promise.resolve();
+const zapisz = () => {
+  const dane = JSON.stringify(ust, null, 2);
+  kolejkaZapisu = kolejkaZapisu.then(async () => {
+    const plik = plikUstawien();
+    await fs.promises.writeFile(`${plik}.tmp`, dane);
+    await fs.promises.rename(`${plik}.tmp`, plik);
+  }).catch((err) => console.warn('Kontroler: zapis ustawień:', err.message));
+  return kolejkaZapisu;
+};
 
 let glowne = null;
 let os = null;
@@ -147,6 +156,7 @@ function otworzOs() {
   os.setAlwaysOnTop(true, 'floating');
   os.setIgnoreMouseEvents(true, { forward: true });
   pilnujNawigacji(os);
+  os.on('blur', () => { if (zyje(os)) os.webContents.send('ka:utrata-fokusu'); });
   os.on('closed', () => { os = null; osGotowa = false; szerokoscPaska = 0; appbar.zwolnij(); });
   // Oś pokazuje się dopiero, gdy strona potwierdzi tryb osi (ka:gotowa). Bez logowania albo ze
   // starszym serwerem bez tego trybu okno zostaje ukryte zamiast zasłaniać pół ekranu.
@@ -228,6 +238,13 @@ ipcMain.on('ka:zapisz', (event, nowe) => {
   if (zyje(os)) os.webContents.send('ka:ustawienia', ustawieniaOkien());
 });
 ipcMain.on('ka:rozmiar-osi', (event, tryb) => { if (zOsi(event)) zmienTrybOsi(tryb); });
+ipcMain.on('ka:rezerwuj-miejsce', (event, wlacz) => {
+  if (!zOsi(event) || typeof wlacz !== 'boolean' || ust.rezerwujMiejsce === wlacz) return;
+  ust.rezerwujMiejsce = wlacz;
+  zapisz();
+  ustawOs();
+  for (const okno of [os, oknoUstawien]) if (zyje(okno)) okno.webContents.send('ka:ustawienia', ustawieniaOkien());
+});
 ipcMain.on('ka:otworz-ustawienia', (event) => { if (zOsi(event)) pokazUstawienia(); });
 ipcMain.on('ka:szerokosc-osi', (event, width) => {
   if (!zOsi(event) || !Number.isFinite(width) || width < 0 || width > 380 || szerokoscPaska === width) return;
