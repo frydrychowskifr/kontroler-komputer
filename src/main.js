@@ -369,9 +369,25 @@ function pilnujPelnegoEkranu() {
     return;
   }
   if (strazPelnego) return;
-  const skrypt = "$s='[DllImport(\"shell32.dll\")] public static extern int SHQueryUserNotificationState(out int s);';"
+  // Stan 2 bywa fałszywy: niewidzialna nakładka na cały ekran (np. NVIDIA GeForce Overlay) wystarczy,
+  // żeby Windows zgłaszał „pełny ekran” przy zminimalizowanych oknach. Dlatego 2 liczy się tylko,
+  // gdy okno na wierzchu naprawdę zakrywa cały swój monitor i nie jest pulpitem.
+  const skrypt = "$s='[DllImport(\"shell32.dll\")] public static extern int SHQueryUserNotificationState(out int s);"
+    + '[DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();'
+    + '[DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr h);'
+    + '[DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr h, out R r);'
+    + '[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);'
+    + '[DllImport(\"user32.dll\")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint f);'
+    + '[DllImport(\"user32.dll\")] public static extern bool GetMonitorInfo(IntPtr m, ref M i);'
+    + 'public struct R { public int L, T, P, D; }'
+    + 'public struct M { public int cb; public R mon; public R work; public int fl; }'
+    + 'public static bool Pelny() { var h = GetForegroundWindow(); if (h == IntPtr.Zero || IsIconic(h)) return false;'
+    + ' var c = new System.Text.StringBuilder(64); GetClassName(h, c, 64); var k = c.ToString(); if (k == \"Progman\" || k == \"WorkerW\") return false;'
+    + ' R r; if (!GetWindowRect(h, out r)) return false; var m = new M(); m.cb = Marshal.SizeOf(m);'
+    + ' if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref m)) return false;'
+    + " return r.L <= m.mon.L && r.T <= m.mon.T && r.P >= m.mon.P && r.D >= m.mon.D; }';"
     + 'Add-Type -MemberDefinition $s -Name N -Namespace KK;'
-    + 'while ($true) { $v = 0; [void][KK.N]::SHQueryUserNotificationState([ref]$v); [Console]::Out.WriteLine($v); [Console]::Out.Flush(); Start-Sleep -Seconds 3 }';
+    + 'while ($true) { $v = 0; [void][KK.N]::SHQueryUserNotificationState([ref]$v); if ($v -eq 2 -and -not [KK.N]::Pelny()) { $v = 5 }; [Console]::Out.WriteLine($v); [Console]::Out.Flush(); Start-Sleep -Seconds 3 }';
   strazPelnego = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', skrypt], { windowsHide: true });
   strazPelnego.stdout.on('data', (d) => {
     const ostatni = Number(String(d).trim().split(/\s+/).pop());
