@@ -1,7 +1,7 @@
 {
   "name": "kontroler-komputer",
   "productName": "Kontroler",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Kontroler na komputer: oś dnia przy krawędzi ekranu, ikona przy zegarze i powiadomienia.",
   "main": "src/main.js",
   "private": true,

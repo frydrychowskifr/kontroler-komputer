@@ -15,6 +15,9 @@ const ustawieniaDomyslne = () => ({
   ciszaDo: '08:00',
   akcje: true,
   autostart: true,
+  chowaj: false,
+  pelnyEkran: true,
+  skrot: 'Ctrl+Alt+K',
 });
 
 /** Tylko adres https (albo lokalny do testów), bez ścieżki i ukośnika na końcu. */
@@ -67,7 +70,21 @@ function oczyscUstawienia(s) {
     ciszaDo: godzina(r.ciszaDo, d.ciszaDo),
     akcje: flaga(r.akcje, true),
     autostart: flaga(r.autostart, true),
+    chowaj: flaga(r.chowaj, false),
+    pelnyEkran: flaga(r.pelnyEkran, true),
+    skrot: oczyscSkrot(r.skrot) || d.skrot,
   };
+}
+
+/** Skrót globalny: Ctrl/Alt/Shift + litera, cyfra albo F1–F12 (same F-klawisze też wolno). */
+function oczyscSkrot(v) {
+  if (typeof v !== 'string') return '';
+  const czesci = v.split('+');
+  const klawisz = czesci.pop();
+  const mody = czesci.filter((m, i, t) => ['Ctrl', 'Alt', 'Shift'].includes(m) && t.indexOf(m) === i);
+  if (mody.length !== czesci.length) return '';
+  if (/^F([1-9]|1[0-2])$/.test(klawisz)) return [...mody, klawisz].join('+');
+  return /^[A-Z0-9]$/.test(klawisz) && mody.length ? [...mody, klawisz].join('+') : '';
 }
 
 /** Czy teraz trwają godziny ciszy (także przez północ, np. 18:00–8:00). */
@@ -80,4 +97,4 @@ function wCiszy(u, teraz = new Date()) {
   return a <= b ? t >= a && t < b : t >= a || t < b;
 }
 
-module.exports = { ustawieniaDomyslne, oczyscUstawienia, oczyscAdres, wCiszy };
+module.exports = { ustawieniaDomyslne, oczyscUstawienia, oczyscAdres, oczyscSkrot, wCiszy };

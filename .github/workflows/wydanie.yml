@@ -22,7 +22,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Zbuduj i opublikuj
+      - name: Zbuduj
+        run: npx electron-builder --win nsis --x64 --arm64 --publish never
+      # Jedno wydanie z kompletem plików (electron-builder przy dwóch architekturach tworzył dwa).
+      - name: Opublikuj
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: npx electron-builder --win nsis --x64 --arm64 --publish always
+        run: gh release create "$GITHUB_REF_NAME" dist/*.exe dist/*.blockmap dist/latest.yml --title "Kontroler ${GITHUB_REF_NAME#v}" --notes "Instalator: Kontroler-${GITHUB_REF_NAME#v}.exe (Intel/AMD i Surface w jednym pliku)."

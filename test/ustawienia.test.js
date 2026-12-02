@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { oczyscUstawienia, oczyscAdres, wCiszy, ustawieniaDomyslne } = require('../src/ustawienia.js');
+const { oczyscUstawienia, oczyscAdres, oczyscSkrot, wCiszy, ustawieniaDomyslne } = require('../src/ustawienia.js');
 
 test('adres: tylko https albo lokalny, bez ścieżki', () => {
   assert.equal(oczyscAdres('https://kontroler.example.pl/costam/'), 'https://kontroler.example.pl');
@@ -27,4 +27,14 @@ test('cisza przez północ i w ciągu dnia', () => {
   assert.equal(wCiszy({ ciszaOd: '18:00', ciszaDo: '08:00' }, o('12:00')), false);
   assert.equal(wCiszy({ ciszaOd: '12:00', ciszaDo: '13:00' }, o('12:30')), true);
   assert.equal(wCiszy({ ciszaOd: '', ciszaDo: '' }, o('12:30')), false);
+});
+
+test('skrót: modyfikator + litera, cyfra albo F-klawisz', () => {
+  assert.equal(oczyscSkrot('Ctrl+Alt+K'), 'Ctrl+Alt+K');
+  assert.equal(oczyscSkrot('Shift+F9'), 'Shift+F9');
+  assert.equal(oczyscSkrot('F8'), 'F8');
+  assert.equal(oczyscSkrot('K'), '');
+  assert.equal(oczyscSkrot('Ctrl+Ctrl+K'), '');
+  assert.equal(oczyscSkrot('Win+K'), '');
+  assert.equal(oczyscUstawienia({ skrot: 'zle' }).skrot, 'Ctrl+Alt+K');
 });

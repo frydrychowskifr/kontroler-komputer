@@ -4,7 +4,8 @@
 // Cały wygląd i dane osi są w webapce (web/komputer-ui.js) — aktualizują się z serwerem.
 // Tu: okna, ikona przy zegarze, powiadomienia, autostart, aktualizacje, ustawienia komputera.
 
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, powerMonitor, screen, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, globalShortcut, ipcMain, nativeImage, powerMonitor, screen, shell } = require('electron');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { autoUpdater } = require('electron-updater');
@@ -29,6 +30,9 @@ let glowne = null;
 let os = null;
 let oknoUstawien = null;
 let oknoStartu = null;
+let oknoZapisu = null;
+let zajetyEkran = false;
+let skrotBlad = false;
 let zasobnik = null;
 let liczba = 0;
 let ciszaDo = 0;
@@ -102,7 +106,7 @@ function otworzOs() {
   os.setIgnoreMouseEvents(true, { forward: true });
   pilnujNawigacji(os);
   os.on('closed', () => { os = null; });
-  os.webContents.on('did-finish-load', () => { if (zyje(os)) os.showInactive(); });
+  os.webContents.on('did-finish-load', () => { if (zyje(os) && !zajetyEkran) os.showInactive(); });
   ustawOs();
   os.loadURL(`${ust.adres}/?komputer=os`);
 }
@@ -160,7 +164,7 @@ ipcMain.handle('start:adres', async (event, surowy) => {
 // ── Most z webapką (preload.js) ─────────────────────────────────────────────
 
 const zOsi = (event) => zyje(os) && event.sender === os.webContents && zaufane(event);
-ipcMain.handle('ka:ustawienia', (event) => (zaufane(event) ? { ...ust, wersja: app.getVersion() } : null));
+ipcMain.handle('ka:ustawienia', (event) => (zaufane(event) ? { ...ust, wersja: app.getVersion(), skrotBlad } : null));
 ipcMain.on('ka:zapisz', (event, nowe) => {
   if (!zaufane(event) || !zyje(oknoUstawien) || event.sender !== oknoUstawien.webContents) return;
   const poprzednia = ust.krawedz;
@@ -168,6 +172,8 @@ ipcMain.on('ka:zapisz', (event, nowe) => {
   zapisz();
   app.setLoginItemSettings({ openAtLogin: ust.autostart, args: ['--ukryty'] });
   if (poprzednia !== ust.krawedz) ustawOs();
+  zarejestrujSkrot();
+  pilnujPelnegoEkranu();
   if (zyje(os)) os.webContents.send('ka:ustawienia', ust);
 });
 ipcMain.on('ka:trafienie', (event, wSrodku) => {
@@ -196,11 +202,14 @@ ipcMain.on('ka:zaloguj', (event) => {
   czekaNaLogowanie = true;
   pokazGlowne();
 });
-ipcMain.on('ka:zamknij', (event) => { if (zyje(oknoUstawien) && event.sender === oknoUstawien.webContents) oknoUstawien.close(); });
+ipcMain.on('ka:zamknij', (event) => {
+  if (zyje(oknoUstawien) && event.sender === oknoUstawien.webContents) oknoUstawien.close();
+  if (zyje(oknoZapisu) && event.sender === oknoZapisu.webContents) oknoZapisu.hide();
+});
 ipcMain.on('ka:aktualizuj', (event) => { if (zaufane(event)) autoUpdater.checkForUpdatesAndNotify().catch(() => {}); });
 ipcMain.on('ka:powiadom', (event, p) => {
   if (!zOsi(event) || typeof p !== 'object' || p === null) return;
-  if (Date.now() < ciszaDo || wCiszy(ust)) return;
+  if (Date.now() < ciszaDo || wCiszy(ust) || zajetyEkran) return;
   pokazPowiadomienie(p);
 });
 
@@ -240,6 +249,62 @@ app.on('second-instance', (_e, argv) => {
   if (link) obsluzLink(link); else pokazGlowne();
 });
 
+// ── Szybki zapis pod skrótem ────────────────────────────────────────────────
+
+function pokazZapis() {
+  if (!ust.adres) return pokazStart();
+  if (!zyje(oknoZapisu)) {
+    oknoZapisu = new BrowserWindow({ width: 480, height: 430, show: false, title: 'Zapisz w Kontrolerze', resizable: false, minimizable: false,
+      maximizable: false, alwaysOnTop: true, skipTaskbar: true, backgroundColor: '#F5F4EF', autoHideMenuBar: true, webPreferences: webPreferences() });
+    oknoZapisu.setMenu(null);
+    pilnujNawigacji(oknoZapisu);
+    oknoZapisu.on('close', (e) => { if (!wychodze) { e.preventDefault(); oknoZapisu.hide(); } });
+    oknoZapisu.on('blur', () => { if (zyje(oknoZapisu)) oknoZapisu.hide(); });
+    oknoZapisu.loadURL(`${ust.adres}/?komputer=zapis`);
+    oknoZapisu.once('ready-to-show', () => { oknoZapisu.show(); oknoZapisu.focus(); });
+    return;
+  }
+  oknoZapisu.webContents.send('ka:pokaz');
+  oknoZapisu.show();
+  oknoZapisu.focus();
+}
+function zarejestrujSkrot() {
+  globalShortcut.unregisterAll();
+  try { skrotBlad = !globalShortcut.register(ust.skrot.replace('Ctrl', 'CommandOrControl'), pokazZapis); } catch { skrotBlad = true; }
+}
+
+// ── Cisza przy pełnym ekranie ───────────────────────────────────────────────
+// Windows sam wie, kiedy działa gra, film albo prezentacja na pełnym ekranie
+// (SHQueryUserNotificationState). Jeden ukryty PowerShell sprawdza to co 3 s.
+
+let strazPelnego = null;
+function pilnujPelnegoEkranu() {
+  const chce = ust.pelnyEkran && process.platform === 'win32';
+  if (!chce) {
+    strazPelnego?.kill();
+    strazPelnego = null;
+    ustawZajety(false);
+    return;
+  }
+  if (strazPelnego) return;
+  const skrypt = "$s='[DllImport(\"shell32.dll\")] public static extern int SHQueryUserNotificationState(out int s);';"
+    + 'Add-Type -MemberDefinition $s -Name N -Namespace KK;'
+    + 'while ($true) { $v = 0; [void][KK.N]::SHQueryUserNotificationState([ref]$v); [Console]::Out.WriteLine($v); [Console]::Out.Flush(); Start-Sleep -Seconds 3 }';
+  strazPelnego = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', skrypt], { windowsHide: true });
+  strazPelnego.stdout.on('data', (d) => {
+    const ostatni = Number(String(d).trim().split(/\s+/).pop());
+    // 2 = program na pełnym ekranie, 3 = gra (Direct3D), 4 = tryb prezentacji.
+    ustawZajety([2, 3, 4].includes(ostatni));
+  });
+  strazPelnego.on('exit', () => { strazPelnego = null; });
+}
+function ustawZajety(zajety) {
+  if (zajety === zajetyEkran) return;
+  zajetyEkran = zajety;
+  if (!zyje(os)) return;
+  if (zajety) os.hide(); else os.showInactive();
+}
+
 // ── Ikona przy zegarze ──────────────────────────────────────────────────────
 
 function menuZasobnika() {
@@ -250,6 +315,7 @@ function menuZasobnika() {
     { label: liczba ? `Dziś czeka: ${liczba}` : 'Dziś nic nie czeka', enabled: false },
     { type: 'separator' },
     { label: 'Otwórz Kontroler', click: () => pokazGlowne() },
+    { label: 'Szybki zapis', accelerator: ust.skrot.replace('Ctrl', 'CommandOrControl'), click: pokazZapis },
     { label: 'Pokaż oś dnia', type: 'checkbox', checked: zyje(os), click: () => (zyje(os) ? os.close() : otworzOs()) },
     { type: 'separator' },
     cisza ? { label: 'Wyłącz ciszę', click: () => { ciszaDo = 0; odswiezZasobnik(); } } : { label: 'Cisza na godzinę', click: za(60) },
@@ -275,6 +341,8 @@ app.whenReady().then(() => {
   zasobnik.on('click', () => pokazGlowne());
   odswiezZasobnik();
   app.setLoginItemSettings({ openAtLogin: ust.autostart, args: ['--ukryty'] });
+  zarejestrujSkrot();
+  pilnujPelnegoEkranu();
   const link = process.argv.find((a) => a.startsWith(`${PROTOKOL}://`));
   if (!ust.adres) pokazStart();
   else {
@@ -297,3 +365,4 @@ app.whenReady().then(() => {
 ipcMain.handle('ka:ruch', (event) => (zaufane(event) ? ruch() : true));
 app.on('window-all-closed', () => { /* zostajemy w zasobniku */ });
 app.on('before-quit', () => { wychodze = true; });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); strazPelnego?.kill(); });

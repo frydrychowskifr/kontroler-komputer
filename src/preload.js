@@ -28,4 +28,5 @@ contextBridge.exposeInMainWorld('kontrolerKomputer', {
   gotowa: () => ipcRenderer.send('ka:gotowa'),
   zamknij: () => ipcRenderer.send('ka:zamknij'),
   aktualizuj: () => ipcRenderer.send('ka:aktualizuj'),
+  onPokaz: (fn) => nasluch('ka:pokaz', fn),
 });
