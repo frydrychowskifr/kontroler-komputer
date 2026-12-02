@@ -9,7 +9,8 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { autoUpdater } = require('electron-updater');
-const { ustawieniaDomyslne, oczyscUstawienia, oczyscAdres, wCiszy } = require('./ustawienia.js');
+const { ustawieniaDomyslne, oczyscUstawienia, oczyscAdres, wCiszy, ROZMIARY_OSI } = require('./ustawienia.js');
+const { utworzAppBar } = require('./appbar.js');
 
 const PARTYCJA = 'persist:kontroler';
 const PROTOKOL = 'kontroler-komputer';
@@ -40,6 +41,11 @@ let ksztalt = [];
 let czekaNaLogowanie = false;
 let osGotowa = false;
 let wychodze = false;
+let trybOsi = ust.rozmiarOsi;
+let ostatniWidoczny = trybOsi === 'ukryty' ? 'mniejszy' : trybOsi;
+let szerokoscPaska = 0;
+let bladAppBar = false;
+const ustawieniaOkien = () => ({ ...ust, trybOsi, wersja: app.getVersion(), skrotBlad, bladAppBar });
 
 const zyje = (w) => w && !w.isDestroyed();
 const pochodzenie = () => (ust.adres ? new URL(ust.adres).origin : '');
@@ -88,10 +94,45 @@ function pokazGlowne(hash = '') {
 // ── Oś dnia ─────────────────────────────────────────────────────────────────
 
 const SZEROKOSC_OSI = 800;
-function ustawOs() {
+let ponowAppBar;
+const appbar = utworzAppBar({ BrowserWindow, screen, ponow: () => {
+  clearTimeout(ponowAppBar);
+  ponowAppBar = setTimeout(() => ustawOs(true), 100);
+} });
+const osWidoczna = () => osGotowa && trybOsi !== 'ukryty' && !zajetyEkran && !wychodze;
+function ustawOs(force = false) {
   if (!zyje(os)) return;
-  const ekran = screen.getPrimaryDisplay().workArea;
-  os.setBounds({ x: ust.krawedz === 'prawa' ? ekran.x + ekran.width - SZEROKOSC_OSI : ekran.x, y: ekran.y, width: SZEROKOSC_OSI, height: ekran.height });
+  const monitor = screen.getPrimaryDisplay();
+  const prawa = ust.krawedz === 'prawa';
+  const rezerwa = ust.rezerwujMiejsce && osWidoczna() ? szerokoscPaska : 0;
+  let obszar;
+  try { obszar = appbar.ustaw(monitor, prawa, rezerwa, force); }
+  catch (err) { appbar.zwolnij(); if (!bladAppBar) console.warn('Kontroler AppBar:', err.message); }
+  const blad = !!rezerwa && !obszar;
+  if (bladAppBar !== blad) {
+    bladAppBar = blad;
+    if (osGotowa) os.webContents.send('ka:ustawienia', ustawieniaOkien());
+  }
+  const ekran = obszar ?? screen.getPrimaryDisplay().workArea;
+  const szerokosc = Math.min(SZEROKOSC_OSI, monitor.bounds.width);
+  const pozycja = { x: prawa ? ekran.x + ekran.width - szerokosc : ekran.x, y: ekran.y, width: szerokosc, height: ekran.height };
+  const bylo = os.getBounds();
+  if (Object.keys(pozycja).some((k) => pozycja[k] !== bylo[k])) os.setBounds(pozycja);
+}
+function pokazLubUkryjOs() {
+  if (!zyje(os)) return;
+  ustawOs();
+  if (osWidoczna()) { if (!os.isVisible()) os.showInactive(); }
+  else os.hide();
+}
+function zmienTrybOsi(tryb) {
+  if (!ROZMIARY_OSI.includes(tryb) || tryb === trybOsi) return;
+  trybOsi = tryb;
+  if (tryb !== 'ukryty') ostatniWidoczny = tryb;
+  pokazLubUkryjOs();
+  if (zyje(os)) os.webContents.send('ka:ustawienia', ustawieniaOkien());
+  else if (tryb !== 'ukryty') otworzOs();
+  odswiezZasobnik();
 }
 function zastosujKsztalt() {
   if (zyje(os)) os.setShape(bezGpu() ? ksztalt : []);
@@ -106,11 +147,16 @@ function otworzOs() {
   os.setAlwaysOnTop(true, 'floating');
   os.setIgnoreMouseEvents(true, { forward: true });
   pilnujNawigacji(os);
-  os.on('closed', () => { os = null; });
+  os.on('closed', () => { os = null; osGotowa = false; szerokoscPaska = 0; appbar.zwolnij(); });
   // Oś pokazuje się dopiero, gdy strona potwierdzi tryb osi (ka:gotowa). Bez logowania albo ze
   // starszym serwerem bez tego trybu okno zostaje ukryte zamiast zasłaniać pół ekranu.
   osGotowa = false;
-  os.webContents.on('did-finish-load', () => { osGotowa = false; });
+  os.webContents.on('did-start-navigation', (info) => {
+    if (!info.isMainFrame || info.isSameDocument) return;
+    osGotowa = false;
+    szerokoscPaska = 0;
+    pokazLubUkryjOs();
+  });
   ustawOs();
   os.loadURL(`${ust.adres}/?komputer=os`);
 }
@@ -168,17 +214,25 @@ ipcMain.handle('start:adres', async (event, surowy) => {
 // ── Most z webapką (preload.js) ─────────────────────────────────────────────
 
 const zOsi = (event) => zyje(os) && event.sender === os.webContents && zaufane(event);
-ipcMain.handle('ka:ustawienia', (event) => (zaufane(event) ? { ...ust, wersja: app.getVersion(), skrotBlad } : null));
+ipcMain.handle('ka:ustawienia', (event) => (zaufane(event) ? ustawieniaOkien() : null));
 ipcMain.on('ka:zapisz', (event, nowe) => {
   if (!zaufane(event) || !zyje(oknoUstawien) || event.sender !== oknoUstawien.webContents) return;
-  const poprzednia = ust.krawedz;
+  const poprzedniRozmiar = ust.rozmiarOsi;
   ust = oczyscUstawienia({ ...nowe, adres: ust.adres });
   zapisz();
   app.setLoginItemSettings({ openAtLogin: ust.autostart, args: ['--ukryty'] });
-  if (poprzednia !== ust.krawedz) ustawOs();
+  if (poprzedniRozmiar !== ust.rozmiarOsi) zmienTrybOsi(ust.rozmiarOsi);
+  pokazLubUkryjOs();
   zarejestrujSkrot();
   pilnujPelnegoEkranu();
-  if (zyje(os)) os.webContents.send('ka:ustawienia', ust);
+  if (zyje(os)) os.webContents.send('ka:ustawienia', ustawieniaOkien());
+});
+ipcMain.on('ka:rozmiar-osi', (event, tryb) => { if (zOsi(event)) zmienTrybOsi(tryb); });
+ipcMain.on('ka:otworz-ustawienia', (event) => { if (zOsi(event)) pokazUstawienia(); });
+ipcMain.on('ka:szerokosc-osi', (event, width) => {
+  if (!zOsi(event) || !Number.isFinite(width) || width < 0 || width > 380 || szerokoscPaska === width) return;
+  szerokoscPaska = Math.round(width);
+  ustawOs();
 });
 ipcMain.on('ka:trafienie', (event, wSrodku) => {
   if (!zOsi(event)) return;
@@ -225,7 +279,7 @@ ipcMain.on('ka:gotowa', (event) => {
   if (!zOsi(event)) return;
   czekaNaLogowanie = false;
   osGotowa = true;
-  if (!zajetyEkran) os.showInactive();
+  pokazLubUkryjOs();
 });
 // Oś, która się nie zgłosiła (brak sesji, serwer w trakcie aktualizacji), próbuje ponownie co minutę.
 setInterval(() => { if (zyje(os) && !osGotowa && !czekaNaLogowanie) os.webContents.reload(); }, 60_000);
@@ -312,8 +366,7 @@ function pilnujPelnegoEkranu() {
 function ustawZajety(zajety) {
   if (zajety === zajetyEkran) return;
   zajetyEkran = zajety;
-  if (!zyje(os)) return;
-  if (zajety) os.hide(); else if (osGotowa) os.showInactive();
+  pokazLubUkryjOs();
 }
 
 // ── Ikona przy zegarze ──────────────────────────────────────────────────────
@@ -327,7 +380,7 @@ function menuZasobnika() {
     { type: 'separator' },
     { label: 'Otwórz Kontroler', click: () => pokazGlowne() },
     { label: 'Szybki zapis', accelerator: ust.skrot.replace('Ctrl', 'CommandOrControl'), click: pokazZapis },
-    { label: 'Pokaż oś dnia', type: 'checkbox', checked: zyje(os), click: () => (zyje(os) ? os.close() : otworzOs()) },
+    { label: 'Pokaż oś dnia', type: 'checkbox', checked: trybOsi !== 'ukryty', click: () => zmienTrybOsi(trybOsi === 'ukryty' ? ostatniWidoczny : 'ukryty') },
     { type: 'separator' },
     cisza ? { label: 'Wyłącz ciszę', click: () => { ciszaDo = 0; odswiezZasobnik(); } } : { label: 'Cisza na godzinę', click: za(60) },
     ...(cisza ? [] : [{ label: 'Cisza do jutra', click: doJutra }]),
@@ -361,9 +414,9 @@ app.whenReady().then(() => {
     if (link) obsluzLink(link);
     else if (!process.argv.includes('--ukryty')) pokazGlowne();
   }
-  screen.on('display-metrics-changed', ustawOs);
-  screen.on('display-added', ustawOs);
-  screen.on('display-removed', ustawOs);
+  screen.on('display-metrics-changed', () => ustawOs());
+  screen.on('display-added', () => ustawOs(true));
+  screen.on('display-removed', () => ustawOs(true));
   const ruchZmiana = () => { if (zyje(os)) os.webContents.send('ka:ruch', ruch()); };
   powerMonitor.on('on-battery', ruchZmiana);
   powerMonitor.on('on-ac', ruchZmiana);
@@ -375,5 +428,5 @@ app.whenReady().then(() => {
 });
 ipcMain.handle('ka:ruch', (event) => (zaufane(event) ? ruch() : true));
 app.on('window-all-closed', () => { /* zostajemy w zasobniku */ });
-app.on('before-quit', () => { wychodze = true; });
+app.on('before-quit', () => { wychodze = true; clearTimeout(ponowAppBar); appbar.zamknij(); });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); strazPelnego?.kill(); });

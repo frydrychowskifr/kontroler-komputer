@@ -13,6 +13,9 @@ const nasluch = (kanal, fn) => {
 contextBridge.exposeInMainWorld('kontrolerKomputer', {
   ustawienia: () => ipcRenderer.invoke('ka:ustawienia'),
   zapiszUstawienia: (u) => ipcRenderer.send('ka:zapisz', u),
+  rozmiarOsi: (rozmiar) => ipcRenderer.send('ka:rozmiar-osi', rozmiar),
+  szerokoscOsi: (szerokosc) => ipcRenderer.send('ka:szerokosc-osi', szerokosc),
+  otworzUstawienia: () => ipcRenderer.send('ka:otworz-ustawienia'),
   onUstawienia: (fn) => nasluch('ka:ustawienia', fn),
   ruch: () => ruch,
   onRuch: (fn) => nasluch('ka:ruch', (v) => { ruch = v !== false; fn(ruch); }),

@@ -16,6 +16,8 @@ const ustawieniaDomyslne = () => ({
   akcje: true,
   autostart: true,
   chowaj: false,
+  rozmiarOsi: 'mniejszy',
+  rezerwujMiejsce: false,
   pelnyEkran: true,
   skrot: 'Ctrl+Alt+K',
 });
@@ -35,6 +37,7 @@ const flaga = (v, d) => (typeof v === 'boolean' ? v : d);
 const KOLOR = /^#[0-9a-f]{6}$/i;
 const TWARZE = ['eyes', 'round', 'visor', 'arcs', 'cyclops'];
 const KSZTALTY = ['square', 'circle', 'drop'];
+const ROZMIARY_OSI = ['maksymalny', 'mniejszy', 'ikony', 'ukryty'];
 
 /** Każde pole sprawdzone osobno; złe wartości wracają do domyślnych. */
 function oczyscUstawienia(s) {
@@ -62,6 +65,8 @@ function oczyscUstawienia(s) {
     agenci: Array.isArray(r.agenci) ? r.agenci.filter((a) => typeof a === 'string' && /^[a-z0-9]{1,30}$/i.test(a)).slice(0, 50) : null,
     wyglad,
     krawedz: r.krawedz === 'prawa' ? 'prawa' : 'lewa',
+    rozmiarOsi: ROZMIARY_OSI.includes(r.rozmiarOsi) ? r.rozmiarOsi : r.chowaj === true ? 'ikony' : d.rozmiarOsi,
+    rezerwujMiejsce: flaga(r.rezerwujMiejsce, d.rezerwujMiejsce),
     godzOd: od,
     godzDo: doG,
     ruch: ['zawsze', 'zasilacz', 'nigdy'].includes(r.ruch) ? r.ruch : d.ruch,
@@ -97,4 +102,4 @@ function wCiszy(u, teraz = new Date()) {
   return a <= b ? t >= a && t < b : t >= a || t < b;
 }
 
-module.exports = { ustawieniaDomyslne, oczyscUstawienia, oczyscAdres, oczyscSkrot, wCiszy };
+module.exports = { ustawieniaDomyslne, oczyscUstawienia, oczyscAdres, oczyscSkrot, wCiszy, ROZMIARY_OSI };

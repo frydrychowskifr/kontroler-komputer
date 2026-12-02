@@ -23,7 +23,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Zbuduj
-        run: npx electron-builder --win nsis --x64 --arm64 --publish never
+        run: npm run dist -- --publish never
       # Jedno wydanie z kompletem plików (electron-builder przy dwóch architekturach tworzył dwa).
       - name: Opublikuj
         shell: bash

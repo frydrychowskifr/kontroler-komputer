@@ -1,17 +1,19 @@
 {
   "name": "kontroler-komputer",
   "productName": "Kontroler",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Kontroler na komputer: oś dnia przy krawędzi ekranu, ikona przy zegarze i powiadomienia.",
   "main": "src/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
+    "predist": "npm install --force --no-save --ignore-scripts @koromix/koffi-win32-x64@3.4.0 @koromix/koffi-win32-arm64@3.4.0",
     "dist": "electron-builder --win nsis --x64 --arm64"
   },
   "dependencies": {
-    "electron-updater": "6.8.9"
+    "electron-updater": "6.8.9",
+    "koffi": "3.4.0"
   },
   "devDependencies": {
     "electron": "44.10.1",
@@ -21,10 +23,28 @@
     "appId": "com.kontroler.komputer",
     "productName": "Kontroler",
     "artifactName": "Kontroler-${version}.${ext}",
-    "files": ["src/**/*", "package.json"],
-    "directories": { "buildResources": "build" },
-    "win": { "icon": "build/ikona.ico" },
-    "nsis": { "oneClick": true, "perMachine": false },
-    "publish": [{ "provider": "github", "owner": "frydrychowskifr", "repo": "kontroler-komputer", "releaseType": "release" }]
+    "npmRebuild": false,
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/ikona.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "frydrychowskifr",
+        "repo": "kontroler-komputer",
+        "releaseType": "release"
+      }
+    ]
   }
 }
