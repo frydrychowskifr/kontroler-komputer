@@ -38,6 +38,7 @@ let liczba = 0;
 let ciszaDo = 0;
 let ksztalt = [];
 let czekaNaLogowanie = false;
+let osGotowa = false;
 let wychodze = false;
 
 const zyje = (w) => w && !w.isDestroyed();
@@ -106,7 +107,10 @@ function otworzOs() {
   os.setIgnoreMouseEvents(true, { forward: true });
   pilnujNawigacji(os);
   os.on('closed', () => { os = null; });
-  os.webContents.on('did-finish-load', () => { if (zyje(os) && !zajetyEkran) os.showInactive(); });
+  // Oś pokazuje się dopiero, gdy strona potwierdzi tryb osi (ka:gotowa). Bez logowania albo ze
+  // starszym serwerem bez tego trybu okno zostaje ukryte zamiast zasłaniać pół ekranu.
+  osGotowa = false;
+  os.webContents.on('did-finish-load', () => { osGotowa = false; });
   ustawOs();
   os.loadURL(`${ust.adres}/?komputer=os`);
 }
@@ -217,7 +221,14 @@ ipcMain.on('ka:powiadom', (event, p) => {
 setInterval(() => {
   if (czekaNaLogowanie && zyje(os)) os.webContents.reload();
 }, 15_000);
-ipcMain.on('ka:gotowa', (event) => { if (zOsi(event)) czekaNaLogowanie = false; });
+ipcMain.on('ka:gotowa', (event) => {
+  if (!zOsi(event)) return;
+  czekaNaLogowanie = false;
+  osGotowa = true;
+  if (!zajetyEkran) os.showInactive();
+});
+// Oś, która się nie zgłosiła (brak sesji, serwer w trakcie aktualizacji), próbuje ponownie co minutę.
+setInterval(() => { if (zyje(os) && !osGotowa && !czekaNaLogowanie) os.webContents.reload(); }, 60_000);
 
 // ── Powiadomienia z przyciskami ─────────────────────────────────────────────
 
@@ -302,7 +313,7 @@ function ustawZajety(zajety) {
   if (zajety === zajetyEkran) return;
   zajetyEkran = zajety;
   if (!zyje(os)) return;
-  if (zajety) os.hide(); else os.showInactive();
+  if (zajety) os.hide(); else if (osGotowa) os.showInactive();
 }
 
 // ── Ikona przy zegarze ──────────────────────────────────────────────────────
