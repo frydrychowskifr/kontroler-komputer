@@ -1,0 +1,28 @@
+# Buduje instalator Windows (x64 i ARM64 w jednym pliku) i publikuje go jako wydanie GitHub.
+# Uruchamia się po wypchnięciu znacznika vX.Y.Z; aplikacja sama pobiera nowe wydania.
+name: Wydanie
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Zbuduj i opublikuj
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npx electron-builder --win nsis --x64 --arm64 --publish always

@@ -1,0 +1,30 @@
+{
+  "name": "kontroler-komputer",
+  "productName": "Kontroler",
+  "version": "1.0.0",
+  "description": "Kontroler na komputer: oś dnia przy krawędzi ekranu, ikona przy zegarze i powiadomienia.",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win nsis --x64 --arm64"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.9"
+  },
+  "devDependencies": {
+    "electron": "44.10.1",
+    "electron-builder": "26.16.1"
+  },
+  "build": {
+    "appId": "com.kontroler.komputer",
+    "productName": "Kontroler",
+    "artifactName": "Kontroler-${version}.${ext}",
+    "files": ["src/**/*", "package.json"],
+    "directories": { "buildResources": "build" },
+    "win": { "icon": "build/ikona.ico" },
+    "nsis": { "oneClick": true, "perMachine": false },
+    "publish": [{ "provider": "github", "owner": "frydrychowskifr", "repo": "kontroler-komputer", "releaseType": "release" }]
+  }
+}

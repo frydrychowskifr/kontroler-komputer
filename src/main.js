@@ -1,0 +1,299 @@
+// Kontroler na komputer: cienka skorupka wokół webapki Kontrolera.
+// Okna: główne (Kontroler jak w przeglądarce), oś dnia przy krawędzi (?komputer=os),
+// ustawienia komputera (?komputer=ustawienia) i jednorazowe „Podaj adres Kontrolera”.
+// Cały wygląd i dane osi są w webapce (web/komputer-ui.js) — aktualizują się z serwerem.
+// Tu: okna, ikona przy zegarze, powiadomienia, autostart, aktualizacje, ustawienia komputera.
+
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, powerMonitor, screen, shell } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { autoUpdater } = require('electron-updater');
+const { ustawieniaDomyslne, oczyscUstawienia, oczyscAdres, wCiszy } = require('./ustawienia.js');
+
+const PARTYCJA = 'persist:kontroler';
+const PROTOKOL = 'kontroler-komputer';
+const plikUstawien = () => path.join(app.getPath('userData'), 'ustawienia.json');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+app.setAppUserModelId('com.kontroler.komputer');
+if (!app.isDefaultProtocolClient(PROTOKOL)) app.setAsDefaultProtocolClient(PROTOKOL);
+
+let ust = ustawieniaDomyslne();
+try { ust = oczyscUstawienia(JSON.parse(fs.readFileSync(plikUstawien(), 'utf8'))); } catch { /* pierwszy start */ }
+const zapisz = () => fs.promises.writeFile(plikUstawien(), JSON.stringify(ust, null, 2)).catch(() => {});
+
+let glowne = null;
+let os = null;
+let oknoUstawien = null;
+let oknoStartu = null;
+let zasobnik = null;
+let liczba = 0;
+let ciszaDo = 0;
+let ksztalt = [];
+let czekaNaLogowanie = false;
+let wychodze = false;
+
+const zyje = (w) => w && !w.isDestroyed();
+const pochodzenie = () => (ust.adres ? new URL(ust.adres).origin : '');
+/** IPC tylko z naszych okien z adresu Kontrolera. */
+const zaufane = (event) => {
+  try { return new URL(event.senderFrame.url).origin === pochodzenie(); } catch { return false; }
+};
+const ruch = () => ust.ruch === 'zawsze' || (ust.ruch !== 'nigdy' && !powerMonitor.isOnBatteryPower());
+const bezGpu = () => !String(app.getGPUFeatureStatus().gpu_compositing ?? 'enabled').startsWith('enabled');
+
+const webPreferences = () => ({
+  partition: PARTYCJA,
+  preload: path.join(__dirname, 'preload.js'),
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+});
+const pilnujNawigacji = (w) => {
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  w.webContents.on('will-navigate', (e, url) => {
+    if (new URL(url).origin !== pochodzenie()) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
+  });
+};
+
+// ── Główne okno ─────────────────────────────────────────────────────────────
+
+function pokazGlowne(hash = '') {
+  if (!ust.adres) return pokazStart();
+  if (!zyje(glowne)) {
+    glowne = new BrowserWindow({ width: 1280, height: 860, show: false, title: 'Kontroler', backgroundColor: '#F5F4EF', autoHideMenuBar: true, webPreferences: webPreferences() });
+    glowne.setMenu(null);
+    pilnujNawigacji(glowne);
+    glowne.on('close', (e) => { if (!wychodze) { e.preventDefault(); glowne.hide(); } });
+    glowne.loadURL(`${ust.adres}/${hash}`);
+    glowne.once('ready-to-show', () => glowne.show());
+    return;
+  }
+  if (hash) glowne.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`).catch(() => {});
+  glowne.show();
+  glowne.focus();
+}
+
+// ── Oś dnia ─────────────────────────────────────────────────────────────────
+
+const SZEROKOSC_OSI = 800;
+function ustawOs() {
+  if (!zyje(os)) return;
+  const ekran = screen.getPrimaryDisplay().workArea;
+  os.setBounds({ x: ust.krawedz === 'prawa' ? ekran.x + ekran.width - SZEROKOSC_OSI : ekran.x, y: ekran.y, width: SZEROKOSC_OSI, height: ekran.height });
+}
+function zastosujKsztalt() {
+  if (zyje(os)) os.setShape(bezGpu() ? ksztalt : []);
+}
+function otworzOs() {
+  if (!ust.adres || zyje(os)) return;
+  os = new BrowserWindow({
+    width: SZEROKOSC_OSI, height: 600, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+    hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, focusable: true, alwaysOnTop: true, webPreferences: { ...webPreferences(), backgroundThrottling: false },
+  });
+  os.setAlwaysOnTop(true, 'floating');
+  os.setIgnoreMouseEvents(true, { forward: true });
+  pilnujNawigacji(os);
+  os.on('closed', () => { os = null; });
+  os.webContents.on('did-finish-load', () => { if (zyje(os)) os.showInactive(); });
+  ustawOs();
+  os.loadURL(`${ust.adres}/?komputer=os`);
+}
+
+let obserwator = null;
+function pilnujWyjscia() {
+  clearInterval(obserwator);
+  obserwator = setInterval(() => {
+    if (!zyje(os)) return clearInterval(obserwator);
+    const p = screen.getCursorScreenPoint();
+    const b = os.getBounds();
+    if (p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height) return;
+    clearInterval(obserwator);
+    os.setIgnoreMouseEvents(true, { forward: true });
+    os.webContents.send('ka:wyjscie');
+  }, 200);
+}
+
+// ── Ustawienia i pierwszy start ─────────────────────────────────────────────
+
+function pokazUstawienia() {
+  if (!ust.adres) return pokazStart();
+  if (zyje(oknoUstawien)) return oknoUstawien.focus();
+  oknoUstawien = new BrowserWindow({ width: 680, height: 860, title: 'Kontroler na tym komputerze', backgroundColor: '#F5F4EF', autoHideMenuBar: true, webPreferences: webPreferences() });
+  oknoUstawien.setMenu(null);
+  pilnujNawigacji(oknoUstawien);
+  oknoUstawien.on('closed', () => { oknoUstawien = null; });
+  oknoUstawien.loadURL(`${ust.adres}/?komputer=ustawienia`);
+}
+
+function pokazStart() {
+  if (zyje(oknoStartu)) return oknoStartu.focus();
+  oknoStartu = new BrowserWindow({ width: 520, height: 360, title: 'Kontroler', resizable: false, backgroundColor: '#F5F4EF', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload-start.js'), contextIsolation: true, sandbox: true } });
+  oknoStartu.setMenu(null);
+  oknoStartu.on('closed', () => { oknoStartu = null; });
+  oknoStartu.loadFile(path.join(__dirname, 'start.html'));
+}
+ipcMain.handle('start:adres', async (event, surowy) => {
+  if (!zyje(oknoStartu) || event.sender !== oknoStartu.webContents) return { ok: false };
+  const adres = oczyscAdres(surowy);
+  if (!adres) return { ok: false, blad: 'Podaj adres zaczynający się od https://' };
+  try {
+    const r = await fetch(`${adres}/health`);
+    if (!r.ok) throw new Error();
+  } catch { return { ok: false, blad: 'Pod tym adresem nie odpowiada Kontroler.' }; }
+  ust.adres = adres;
+  zapisz();
+  oknoStartu.close();
+  pokazGlowne();
+  otworzOs();
+  return { ok: true };
+});
+
+// ── Most z webapką (preload.js) ─────────────────────────────────────────────
+
+const zOsi = (event) => zyje(os) && event.sender === os.webContents && zaufane(event);
+ipcMain.handle('ka:ustawienia', (event) => (zaufane(event) ? { ...ust, wersja: app.getVersion() } : null));
+ipcMain.on('ka:zapisz', (event, nowe) => {
+  if (!zaufane(event) || !zyje(oknoUstawien) || event.sender !== oknoUstawien.webContents) return;
+  const poprzednia = ust.krawedz;
+  ust = oczyscUstawienia({ ...nowe, adres: ust.adres });
+  zapisz();
+  app.setLoginItemSettings({ openAtLogin: ust.autostart, args: ['--ukryty'] });
+  if (poprzednia !== ust.krawedz) ustawOs();
+  if (zyje(os)) os.webContents.send('ka:ustawienia', ust);
+});
+ipcMain.on('ka:trafienie', (event, wSrodku) => {
+  if (!zOsi(event)) return;
+  os.setIgnoreMouseEvents(wSrodku !== true, { forward: true });
+  if (wSrodku === true) pilnujWyjscia();
+});
+ipcMain.on('ka:ksztalt', (event, prostokaty) => {
+  if (!zOsi(event) || !Array.isArray(prostokaty)) return;
+  ksztalt = prostokaty.slice(0, 16).filter((r) => ['x', 'y', 'width', 'height'].every((k) => Number.isFinite(r?.[k])))
+    .map((r) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }));
+  zastosujKsztalt();
+});
+ipcMain.on('ka:menu', (event) => { if (zOsi(event)) menuZasobnika().popup({ window: os }); });
+ipcMain.on('ka:otworz', (event, hash) => {
+  if (!zaufane(event)) return;
+  pokazGlowne(typeof hash === 'string' && /^#[\w\-/]*$/.test(hash) ? hash : '');
+});
+ipcMain.on('ka:licznik', (event, n) => {
+  if (!zOsi(event) || !Number.isFinite(n)) return;
+  liczba = Math.max(0, Math.round(n));
+  odswiezZasobnik();
+});
+ipcMain.on('ka:zaloguj', (event) => {
+  if (!zaufane(event)) return;
+  czekaNaLogowanie = true;
+  pokazGlowne();
+});
+ipcMain.on('ka:zamknij', (event) => { if (zyje(oknoUstawien) && event.sender === oknoUstawien.webContents) oknoUstawien.close(); });
+ipcMain.on('ka:aktualizuj', (event) => { if (zaufane(event)) autoUpdater.checkForUpdatesAndNotify().catch(() => {}); });
+ipcMain.on('ka:powiadom', (event, p) => {
+  if (!zOsi(event) || typeof p !== 'object' || p === null) return;
+  if (Date.now() < ciszaDo || wCiszy(ust)) return;
+  pokazPowiadomienie(p);
+});
+
+// Przy logowaniu w głównym oknie oś nie wie o nowej sesji — przeładowujemy ją co chwilę, aż zobaczy.
+setInterval(() => {
+  if (czekaNaLogowanie && zyje(os)) os.webContents.reload();
+}, 15_000);
+ipcMain.on('ka:gotowa', (event) => { if (zOsi(event)) czekaNaLogowanie = false; });
+
+// ── Powiadomienia z przyciskami ─────────────────────────────────────────────
+
+const xml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
+function pokazPowiadomienie(p) {
+  if (!Notification.isSupported()) return;
+  const tytul = String(p.tytul ?? 'Kontroler').slice(0, 200);
+  const tresc = String(p.tresc ?? '').slice(0, 400);
+  const hash = typeof p.hash === 'string' && /^#[\w\-/]*$/.test(p.hash) ? p.hash : '';
+  const akcje = Array.isArray(p.akcje) ? p.akcje.slice(0, 3).filter((a) => Array.isArray(a) && /^[a-z0-9]+$/.test(a[1])) : [];
+  const link = (parametry) => `${PROTOKOL}://akcja?${new URLSearchParams(parametry)}`;
+  const opcje = { title: tytul, body: tresc };
+  if (process.platform === 'win32') {
+    opcje.toastXml = `<toast activationType="protocol" launch="${xml(link({ otworz: hash }))}"><visual><binding template="ToastGeneric"><text>${xml(tytul)}</text><text>${xml(tresc)}</text></binding></visual>${
+      akcje.length || hash ? `<actions>${akcje.map(([n, a]) => `<action content="${xml(n)}" activationType="protocol" arguments="${xml(link({ klucz: String(p.klucz ?? ''), akcja: a }))}"/>`).join('')}<action content="Otwórz" activationType="protocol" arguments="${xml(link({ otworz: hash }))}"/></actions>` : ''}</toast>`;
+  }
+  const n = new Notification(opcje);
+  n.on('click', () => pokazGlowne(hash));
+  n.show();
+}
+function obsluzLink(url) {
+  if (!String(url).startsWith(`${PROTOKOL}://`)) return;
+  const q = new URL(url).searchParams;
+  if (q.has('akcja') && zyje(os)) os.webContents.send('ka:akcja', { klucz: q.get('klucz'), akcja: q.get('akcja') });
+  else pokazGlowne(/^#[\w\-/]*$/.test(q.get('otworz') ?? '') ? q.get('otworz') : '');
+}
+app.on('second-instance', (_e, argv) => {
+  const link = argv.find((a) => a.startsWith(`${PROTOKOL}://`));
+  if (link) obsluzLink(link); else pokazGlowne();
+});
+
+// ── Ikona przy zegarze ──────────────────────────────────────────────────────
+
+function menuZasobnika() {
+  const za = (min) => () => { ciszaDo = Date.now() + min * 60_000; odswiezZasobnik(); };
+  const doJutra = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(7, 0, 0, 0); ciszaDo = d.getTime(); odswiezZasobnik(); };
+  const cisza = Date.now() < ciszaDo;
+  return Menu.buildFromTemplate([
+    { label: liczba ? `Dziś czeka: ${liczba}` : 'Dziś nic nie czeka', enabled: false },
+    { type: 'separator' },
+    { label: 'Otwórz Kontroler', click: () => pokazGlowne() },
+    { label: 'Pokaż oś dnia', type: 'checkbox', checked: zyje(os), click: () => (zyje(os) ? os.close() : otworzOs()) },
+    { type: 'separator' },
+    cisza ? { label: 'Wyłącz ciszę', click: () => { ciszaDo = 0; odswiezZasobnik(); } } : { label: 'Cisza na godzinę', click: za(60) },
+    ...(cisza ? [] : [{ label: 'Cisza do jutra', click: doJutra }]),
+    { type: 'separator' },
+    { label: 'Ustawienia na tym komputerze…', click: pokazUstawienia },
+    { label: 'Zmień adres Kontrolera…', click: pokazStart },
+    { type: 'separator' },
+    { label: 'Zamknij', click: () => { wychodze = true; app.quit(); } },
+  ]);
+}
+function odswiezZasobnik() {
+  if (!zasobnik) return;
+  const cisza = Date.now() < ciszaDo;
+  zasobnik.setToolTip(`Kontroler${liczba ? ` · dziś czeka: ${liczba}` : ''}${cisza ? ' · cisza' : ''}`);
+  zasobnik.setContextMenu(menuZasobnika());
+}
+
+// ── Start ───────────────────────────────────────────────────────────────────
+
+app.whenReady().then(() => {
+  zasobnik = new Tray(nativeImage.createFromPath(path.join(__dirname, 'ikona.png')).resize({ width: 16, height: 16 }));
+  zasobnik.on('click', () => pokazGlowne());
+  odswiezZasobnik();
+  app.setLoginItemSettings({ openAtLogin: ust.autostart, args: ['--ukryty'] });
+  const link = process.argv.find((a) => a.startsWith(`${PROTOKOL}://`));
+  if (!ust.adres) pokazStart();
+  else {
+    otworzOs();
+    if (link) obsluzLink(link);
+    else if (!process.argv.includes('--ukryty')) pokazGlowne();
+  }
+  screen.on('display-metrics-changed', ustawOs);
+  screen.on('display-added', ustawOs);
+  screen.on('display-removed', ustawOs);
+  const ruchZmiana = () => { if (zyje(os)) os.webContents.send('ka:ruch', ruch()); };
+  powerMonitor.on('on-battery', ruchZmiana);
+  powerMonitor.on('on-ac', ruchZmiana);
+  app.on('gpu-info-update', zastosujKsztalt);
+  if (app.isPackaged) {
+    autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+    setInterval(() => autoUpdater.checkForUpdatesAndNotify().catch(() => {}), 6 * 3600_000);
+  }
+});
+ipcMain.handle('ka:ruch', (event) => (zaufane(event) ? ruch() : true));
+app.on('window-all-closed', () => { /* zostajemy w zasobniku */ });
+app.on('before-quit', () => { wychodze = true; });

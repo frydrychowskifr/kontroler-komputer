@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Kontroler</title>
+<style>
+  body { margin: 0; padding: 26px 28px; background: #F5F4EF; color: #1A1C1E; font: 14px/1.45 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  p { color: #5C5F66; margin: 0 0 16px; }
+  input { width: 100%; box-sizing: border-box; font: inherit; padding: 9px 11px; border: 1px solid #D5D2C8; border-radius: 6px; background: #fff; }
+  input:focus { outline: 2px solid #2447b8; outline-offset: 1px; }
+  .stopka { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; gap: 12px; }
+  #blad { color: #a43c12; font-size: 13px; }
+  button { font: inherit; padding: 7px 16px; border-radius: 6px; border: 1px solid #2447b8; background: #2447b8; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+</style>
+</head>
+<body>
+  <h1>Kontroler na tym komputerze</h1>
+  <p>Wpisz adres swojego Kontrolera, taki sam jak w przeglądarce. Potem zalogujesz się jak zwykle.</p>
+  <form id="f">
+    <input id="adres" type="url" placeholder="https://adres-twojego-kontrolera" autofocus required>
+    <div class="stopka"><span id="blad"></span><button id="ok" type="submit">Dalej</button></div>
+  </form>
+  <script>
+    document.getElementById('f').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ok = document.getElementById('ok');
+      const blad = document.getElementById('blad');
+      ok.disabled = true;
+      blad.textContent = 'Sprawdzam…';
+      const wynik = await window.kontrolerStart.ustawAdres(document.getElementById('adres').value);
+      ok.disabled = false;
+      blad.textContent = wynik.ok ? '' : wynik.blad;
+    });
+  </script>
+</body>
+</html>
