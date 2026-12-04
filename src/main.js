@@ -4,7 +4,7 @@
 // Cały wygląd i dane osi są w webapce (web/komputer-ui.js) — aktualizują się z serwerem.
 // Tu: okna, ikona przy zegarze, powiadomienia, autostart, aktualizacje, ustawienia komputera.
 
-const { app, BrowserWindow, Tray, Menu, Notification, globalShortcut, ipcMain, nativeImage, powerMonitor, screen, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -90,10 +90,19 @@ const pilnujNawigacji = (w) => {
 
 // ── Główne okno ─────────────────────────────────────────────────────────────
 
+const WYSOKOSC_BELKI = 36; // = --belka w web/uklad.css
 function pokazGlowne(hash = '') {
   if (!ust.adres) return pokazStart();
   if (!zyje(glowne)) {
-    glowne = new BrowserWindow({ width: 1280, height: 860, show: false, title: 'Kontroler', backgroundColor: '#F5F4EF', autoHideMenuBar: true, webPreferences: webPreferences() });
+    // Bez systemowej belki: strona rysuje swój pasek do przeciągania (web/okno-ui.js), a przyciski
+    // okna rysuje Windows w kolorach, które strona podaje przez ka:kolor-okna.
+    const ciemny = nativeTheme.shouldUseDarkColors;
+    glowne = new BrowserWindow({
+      width: 1280, height: 860, show: false, title: 'Kontroler', backgroundColor: ciemny ? '#0C0C0D' : '#F1F1F0', autoHideMenuBar: true,
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: ciemny ? '#0C0C0D' : '#F1F1F0', symbolColor: ciemny ? '#EDEDED' : '#161616', height: WYSOKOSC_BELKI },
+      webPreferences: webPreferences(),
+    });
     glowne.setMenu(null);
     pilnujNawigacji(glowne);
     glowne.on('close', (e) => { if (!wychodze) { e.preventDefault(); glowne.hide(); } });
@@ -294,6 +303,13 @@ ipcMain.on('ka:licznik', (event, n) => {
   if (!zOsi(event) || !Number.isFinite(n)) return;
   liczba = Math.max(0, Math.round(n));
   odswiezZasobnik();
+});
+const KOLOR = /^#[0-9a-f]{6}$/i;
+ipcMain.on('ka:kolor-okna', (event, k) => {
+  if (!zaufane(event) || !zyje(glowne) || event.sender !== glowne.webContents) return;
+  if (!KOLOR.test(k?.tlo ?? '') || !KOLOR.test(k?.symbole ?? '')) return;
+  glowne.setTitleBarOverlay({ color: k.tlo, symbolColor: k.symbole, height: WYSOKOSC_BELKI });
+  glowne.setBackgroundColor(k.tlo);
 });
 ipcMain.on('ka:zaloguj', (event) => {
   if (!zaufane(event)) return;

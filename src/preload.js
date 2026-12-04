@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('kontrolerKomputer', {
   onAkcjaPowiadomienia: (fn) => nasluch('ka:akcja', fn),
   licznik: (n) => ipcRenderer.send('ka:licznik', n),
   zaloguj: () => ipcRenderer.send('ka:zaloguj'),
+  kolorOkna: (k) => ipcRenderer.send('ka:kolor-okna', k),
   gotowa: () => ipcRenderer.send('ka:gotowa'),
   zamknij: () => ipcRenderer.send('ka:zamknij'),
   aktualizuj: () => ipcRenderer.send('ka:aktualizuj'),
