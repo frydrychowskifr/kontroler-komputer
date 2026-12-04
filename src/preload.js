@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('kontrolerKomputer', {
   rozmiarOsi: (rozmiar) => ipcRenderer.send('ka:rozmiar-osi', rozmiar),
   szerokoscOsi: (szerokosc) => ipcRenderer.send('ka:szerokosc-osi', szerokosc),
   rezerwujMiejsce: (wlacz) => ipcRenderer.send('ka:rezerwuj-miejsce', wlacz),
+  zajete: (pas) => ipcRenderer.send('ka:zajete', pas),
   onUtrataFokusu: (fn) => nasluch('ka:utrata-fokusu', fn),
   otworzUstawienia: () => ipcRenderer.send('ka:otworz-ustawienia'),
   onUstawienia: (fn) => nasluch('ka:ustawienia', fn),

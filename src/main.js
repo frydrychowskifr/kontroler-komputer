@@ -11,6 +11,7 @@ const path = require('node:path');
 const { autoUpdater } = require('electron-updater');
 const { ustawieniaDomyslne, oczyscUstawienia, oczyscAdres, wCiszy, ROZMIARY_OSI } = require('./ustawienia.js');
 const { utworzAppBar } = require('./appbar.js');
+const { utworzKrawedz } = require('./krawedz.js');
 
 const PARTYCJA = 'persist:kontroler';
 const PROTOKOL = 'kontroler-komputer';
@@ -25,6 +26,9 @@ if (!app.isDefaultProtocolClient(PROTOKOL)) app.setAsDefaultProtocolClient(PROTO
 
 let ust = ustawieniaDomyslne();
 try { ust = oczyscUstawienia(JSON.parse(fs.readFileSync(plikUstawien(), 'utf8'))); } catch { /* pierwszy start */ }
+// 1.4.0: widżet jeden raz przenosimy na prawą krawędź — tam stoi też pasek T3 (wspólne miejsce, EdgeWidgets).
+const przeniesNaPrawo = ust.ukladKrawedzi !== 2;
+if (przeniesNaPrawo) { ust.krawedz = 'prawa'; ust.ukladKrawedzi = 2; }
 let kolejkaZapisu = Promise.resolve();
 const zapisz = () => {
   const dane = JSON.stringify(ust, null, 2);
@@ -54,6 +58,8 @@ let trybOsi = ust.rozmiarOsi;
 let ostatniWidoczny = trybOsi === 'ukryty' ? 'mniejszy' : trybOsi;
 let szerokoscPaska = 0;
 let bladAppBar = false;
+let pasOsi = null; // { top, bottom, width } w pikselach okna osi — z ka:zajete
+const krawedz = utworzKrawedz('kontroler');
 const ustawieniaOkien = () => ({ ...ust, trybOsi, wersja: app.getVersion(), skrotBlad, bladAppBar });
 
 const zyje = (w) => w && !w.isDestroyed();
@@ -127,12 +133,22 @@ function ustawOs(force = false) {
   const pozycja = { x: prawa ? ekran.x + ekran.width - szerokosc : ekran.x, y: ekran.y, width: szerokosc, height: ekran.height };
   const bylo = os.getBounds();
   if (Object.keys(pozycja).some((k) => pozycja[k] !== bylo[k])) os.setBounds(pozycja);
+  zglosKrawedz();
+}
+/** Wspólne miejsce przy krawędzi: zapisujemy pas widżetu, żeby inne widżety (pasek T3) go omijały. */
+function zglosKrawedz() {
+  if (!zyje(os) || !osWidoczna() || !pasOsi) { krawedz.zwolnij(); return; }
+  const b = os.getBounds();
+  const ekran = screen.getDisplayMatching(b).bounds;
+  krawedz.ustaw({ edge: ust.krawedz === 'prawa' ? 'right' : 'left', display: { x: ekran.x, y: ekran.y, width: ekran.width, height: ekran.height },
+    top: b.y + pasOsi.top, bottom: b.y + pasOsi.bottom, width: pasOsi.width, anchor: 'bottom' });
 }
 function pokazLubUkryjOs() {
   if (!zyje(os)) return;
   ustawOs();
   if (osWidoczna()) { if (!os.isVisible()) os.showInactive(); }
   else os.hide();
+  zglosKrawedz();
 }
 function zmienTrybOsi(tryb) {
   if (!ROZMIARY_OSI.includes(tryb) || tryb === trybOsi) return;
@@ -157,7 +173,7 @@ function otworzOs() {
   os.setIgnoreMouseEvents(true, { forward: true });
   pilnujNawigacji(os);
   os.on('blur', () => { if (zyje(os)) os.webContents.send('ka:utrata-fokusu'); });
-  os.on('closed', () => { os = null; osGotowa = false; szerokoscPaska = 0; appbar.zwolnij(); });
+  os.on('closed', () => { os = null; osGotowa = false; szerokoscPaska = 0; pasOsi = null; appbar.zwolnij(); krawedz.zwolnij(); });
   // Oś pokazuje się dopiero, gdy strona potwierdzi tryb osi (ka:gotowa). Bez logowania albo ze
   // starszym serwerem bez tego trybu okno zostaje ukryte zamiast zasłaniać pół ekranu.
   osGotowa = false;
@@ -227,8 +243,8 @@ const zOsi = (event) => zyje(os) && event.sender === os.webContents && zaufane(e
 ipcMain.handle('ka:ustawienia', (event) => (zaufane(event) ? ustawieniaOkien() : null));
 ipcMain.on('ka:zapisz', (event, nowe) => {
   if (!zaufane(event) || !zyje(oknoUstawien) || event.sender !== oknoUstawien.webContents) return;
-  const poprzedniRozmiar = ust.rozmiarOsi;
-  ust = oczyscUstawienia({ ...nowe, adres: ust.adres });
+  const poprzedniRozmiar = ust.rozmiarOsi, poprzedniWidok = ust.widok;
+  ust = oczyscUstawienia({ ...nowe, adres: ust.adres, ukladKrawedzi: 2 });
   zapisz();
   app.setLoginItemSettings({ openAtLogin: ust.autostart, args: ['--ukryty'] });
   if (poprzedniRozmiar !== ust.rozmiarOsi) zmienTrybOsi(ust.rozmiarOsi);
@@ -236,6 +252,13 @@ ipcMain.on('ka:zapisz', (event, nowe) => {
   zarejestrujSkrot();
   pilnujPelnegoEkranu();
   if (zyje(os)) os.webContents.send('ka:ustawienia', ustawieniaOkien());
+  // Widżet albo dawna oś — strona wybiera wygląd przy starcie, więc przeładowujemy.
+  if (poprzedniWidok !== ust.widok && zyje(os)) { pasOsi = null; os.webContents.reload(); }
+});
+ipcMain.on('ka:zajete', (event, pas) => {
+  if (!zOsi(event) || !pas || ![pas.top, pas.bottom, pas.width].every(Number.isFinite) || pas.bottom <= pas.top) return;
+  pasOsi = { top: Math.round(pas.top), bottom: Math.round(pas.bottom), width: Math.round(pas.width) };
+  zglosKrawedz();
 });
 ipcMain.on('ka:rozmiar-osi', (event, tryb) => { if (zOsi(event)) zmienTrybOsi(tryb); });
 ipcMain.on('ka:rezerwuj-miejsce', (event, wlacz) => {
@@ -413,7 +436,7 @@ function menuZasobnika() {
     { type: 'separator' },
     { label: 'Otwórz Kontroler', click: () => pokazGlowne() },
     { label: 'Szybki zapis', accelerator: ust.skrot.replace('Ctrl', 'CommandOrControl'), click: pokazZapis },
-    { label: 'Pokaż oś dnia', type: 'checkbox', checked: trybOsi !== 'ukryty', click: () => zmienTrybOsi(trybOsi === 'ukryty' ? ostatniWidoczny : 'ukryty') },
+    { label: ust.widok === 'os' ? 'Pokaż oś dnia' : 'Pokaż widżet', type: 'checkbox', checked: trybOsi !== 'ukryty', click: () => zmienTrybOsi(trybOsi === 'ukryty' ? ostatniWidoczny : 'ukryty') },
     { type: 'separator' },
     cisza ? { label: 'Wyłącz ciszę', click: () => { ciszaDo = 0; odswiezZasobnik(); } } : { label: 'Cisza na godzinę', click: za(60) },
     ...(cisza ? [] : [{ label: 'Cisza do jutra', click: doJutra }]),
@@ -443,6 +466,7 @@ app.whenReady().then(() => {
   const link = process.argv.find((a) => a.startsWith(`${PROTOKOL}://`));
   if (!ust.adres) pokazStart();
   else {
+    if (przeniesNaPrawo) zapisz();
     otworzOs();
     if (link) obsluzLink(link);
     else if (!process.argv.includes('--ukryty')) pokazGlowne();
@@ -461,5 +485,5 @@ app.whenReady().then(() => {
 });
 ipcMain.handle('ka:ruch', (event) => (zaufane(event) ? ruch() : true));
 app.on('window-all-closed', () => { /* zostajemy w zasobniku */ });
-app.on('before-quit', () => { wychodze = true; clearTimeout(ponowAppBar); appbar.zamknij(); });
+app.on('before-quit', () => { wychodze = true; clearTimeout(ponowAppBar); appbar.zamknij(); krawedz.zwolnij(); });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); strazPelnego?.kill(); });
